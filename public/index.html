@@ -34,7 +34,6 @@
             overflow-x: hidden;
         }
 
-        /* Ambient Background */
         body::before {
             content: '';
             position: fixed;
@@ -51,7 +50,6 @@
             padding: 60px 24px;
         }
 
-        /* --- IMPROVED LOGO & HEADER --- */
         header {
             margin-bottom: 80px;
             text-align: center;
@@ -64,7 +62,6 @@
             margin-bottom: 24px;
         }
 
-        /* The "Crystalline" Logo */
         .crystal {
             width: 40px;
             height: 40px;
@@ -119,7 +116,6 @@
             margin-top: 8px;
         }
 
-        /* --- UPLOAD SECTION --- */
         .upload-card {
             background: var(--surface);
             backdrop-filter: blur(30px);
@@ -173,7 +169,6 @@
             color: var(--text-dim);
         }
 
-        /* --- FILES LIST --- */
         .threads-section {
             margin-top: 60px;
         }
@@ -366,6 +361,12 @@
             <span class="upload-icon">✦</span>
             <p class="upload-text">Securely Inject File</p>
             <p class="upload-meta">ENCRYPTED IN RAM // AUTO-PURGE ENABLED</p>
+            <div id="uploadProgress" style="display:none; margin-top:20px;">
+                <div style="background:rgba(255,255,255,0.1); border-radius:4px; height:6px; width:100%; overflow:hidden;">
+                    <div id="progressBar" style="background:linear-gradient(90deg,var(--primary),var(--accent)); height:100%; width:0%; transition:width 0.2s;"></div>
+                </div>
+                <p id="progressText" style="font-family:'JetBrains Mono'; font-size:0.7rem; color:var(--text-dim); margin-top:8px;">UPLOADING... 0%</p>
+            </div>
             <input type="file" id="fileInput" style="display: none;">
         </div>
 
@@ -373,7 +374,7 @@
             <div class="section-tag">Active Streams</div>
             <div id="activeFiles" class="file-list"></div>
             
-            <div class="section-tag consumed-tag" style="margin-top: 40px;">Consumed Streams</div>
+            <div class="section-tag consumed-tag" style="margin-top: 40px;">Expired Streams</div>
             <div id="consumedFiles" class="file-list"></div>
         </div>
     </div>
@@ -392,7 +393,6 @@
             const file = e.target.files[0];
             if(!file) return;
             
-            // Logic to handle file (Same as your backend fetch)
             console.log("Uploading:", file.name);
             handleFiles([file]);
         });
@@ -402,10 +402,48 @@
             const formData = new FormData();
             formData.append('file', file);
 
+            const progressDiv = document.getElementById('uploadProgress');
+            const progressBar = document.getElementById('progressBar');
+            const progressText = document.getElementById('progressText');
+            progressDiv.style.display = 'block';
+            progressBar.style.width = '0%';
+            progressText.textContent = 'CONNECTING... 0%';
+
             try {
-                const response = await fetch('/upload', { method: 'POST', body: formData });
-                if (response.ok) refreshFilesList();
-            } catch (err) { alert('Upload Error'); }
+                const xhr = new XMLHttpRequest();
+                
+                xhr.upload.addEventListener('progress', (e) => {
+                    if (e.lengthComputable) {
+                        const percent = Math.round((e.loaded / e.total) * 100);
+                        progressBar.style.width = percent + '%';
+                        progressText.textContent = 'UPLOADING... ' + percent + '%';
+                    }
+                });
+
+                xhr.addEventListener('load', () => {
+                    progressBar.style.width = '100%';
+                    progressText.textContent = 'COMPLETE';
+                    setTimeout(() => {
+                        progressDiv.style.display = 'none';
+                    }, 1000);
+                    if (xhr.status === 200) {
+                        refreshFilesList();
+                    } else {
+                        alert('Upload failed');
+                    }
+                });
+
+                xhr.addEventListener('error', () => {
+                    progressText.textContent = 'ERROR';
+                    alert('Upload Error');
+                });
+
+                xhr.open('POST', '/upload');
+                xhr.send(formData);
+            } catch (err) { 
+                progressDiv.style.display = 'none';
+                alert('Upload Error'); 
+            }
         }
 
         async function refreshFilesList() {
@@ -413,11 +451,9 @@
                 const response = await fetch('/files');
                 const files = await response.json();
                 renderFiles(files);
-                // Also cache in localStorage for instant UI on refresh
                 localStorage.setItem('aether_files', JSON.stringify(files));
             } catch (err) {
                 console.log('Fetch error');
-                // Fallback to cached data
                 const cached = localStorage.getItem('aether_files');
                 if (cached) {
                     renderFiles(JSON.parse(cached));
@@ -425,7 +461,6 @@
             }
         }
 
-        // Load cached immediately on startup
         (function loadCached() {
             const cached = localStorage.getItem('aether_files');
             if (cached) {
@@ -434,13 +469,28 @@
             }
         })();
 
-        function renderFiles(files) {
+        async function refreshFilesList() {
+            try {
+                const response = await fetch('/files');
+                const data = await response.json();
+                const active = data.active || [];
+                const expired = data.expired || [];
+                const allFiles = { active: active, expired: expired };
+                renderFiles(allFiles);
+                localStorage.setItem('aether_files', JSON.stringify(allFiles));
+            } catch (err) {
+                console.log('Fetch error');
+                const cached = localStorage.getItem('aether_files');
+                if (cached) renderFiles(JSON.parse(cached));
+            }
+        }
+
+        function renderFiles(data) {
             const activeList = document.getElementById('activeFiles');
-            const consumedList = document.getElementById('consumedFiles');
-            const consumedTag = document.querySelector('.consumed-tag');
+            const expiredList = document.getElementById('consumedFiles');
             
-            const active = files.filter(f => f.downloadsRemaining > 0);
-            const consumed = files.filter(f => f.downloadsRemaining <= 0);
+            const active = data.active || [];
+            const expired = data.expired || [];
 
             if (active.length === 0) {
                 activeList.innerHTML = `<div style="text-align:center; padding:40px; color:var(--text-dim); font-family:'JetBrains Mono'; font-size:0.7rem;">[ NO ACTIVE STREAMS ]</div>`;
@@ -461,7 +511,7 @@
                                  <span class="${timerClass}" data-expires="${f.expiresAt}">⏱ ${timeLeft}m left</span>
                              </div>
                          </div>
-                         <div class="badge">STABLE</div>
+                         <div class="badge">ACTIVE</div>
                         <div class="action-group">
                             <button class="btn btn-primary" onclick="downloadFile('${f.id}')">FETCH</button>
                             <button class="btn btn-icon" onclick="copyLink('${f.id}')">🔗</button>
@@ -471,39 +521,25 @@
                  `;
                  }).join('');
             }
-        }
 
-        function startTimerUpdater() {
-            setInterval(() => {
-                document.querySelectorAll('.file-meta .timer').forEach(el => {
-                    const expiresAt = parseInt(el.dataset.expires);
-                    const now = Date.now();
-                    const minutesLeft = Math.max(0, Math.floor((expiresAt - now) / 1000 / 60));
-                    
-                    if (minutesLeft <= 0) {
-                        el.textContent = '⏱ EXPIRED';
-                        el.className = 'timer danger';
-                        el.parentElement.parentElement.parentElement.style.opacity = '0.4';
-                    } else {
-                        el.textContent = `⏱ ${minutesLeft}m left`;
-                        el.className = 'timer';
-                        if (minutesLeft <= 2) el.className += ' danger';
-                        else if (minutesLeft <= 5) el.className += ' warning';
-                    }
-                });
-            }, 1000);
-        }
-
-        async function refreshFilesList() {
-            try {
-                const response = await fetch('/files');
-                const files = await response.json();
-                renderFiles(files);
-                localStorage.setItem('aether_files', JSON.stringify(files));
-            } catch (err) {
-                console.log('Fetch error');
-                const cached = localStorage.getItem('aether_files');
-                if (cached) renderFiles(JSON.parse(cached));
+            if (expired.length === 0) {
+                expiredList.innerHTML = '';
+                document.querySelector('.consumed-tag').style.display = 'none';
+            } else {
+                document.querySelector('.consumed-tag').style.display = 'block';
+                expiredList.innerHTML = expired.map(f => `
+                    <div class="file-row consumed">
+                        <div class="file-info">
+                            <div class="file-name">${f.filename}</div>
+                            <div class="file-meta">
+                                <span>◈ ${(f.size / 1024).toFixed(1)} KB</span>
+                                <span class="dot">●</span>
+                                <span class="timer danger">⏱ ${f.reason === 'downloaded' ? 'DOWNLOADED' : 'EXPIRED'}</span>
+                            </div>
+                        </div>
+                        <div class="badge consumed">${f.reason === 'downloaded' ? 'DOWNLOADED' : 'EXPIRED'}</div>
+                    </div>
+                `).join('');
             }
         }
 
@@ -511,7 +547,8 @@
             const cached = localStorage.getItem('aether_files');
             let filename = 'download';
             if (cached) {
-                const files = JSON.parse(cached);
+                const data = JSON.parse(cached);
+                const files = data.active || [];
                 const file = files.find(f => f.id === id);
                 if (file) filename = file.filename;
             }
@@ -529,41 +566,40 @@
                     a.remove();
                     window.URL.revokeObjectURL(url);
                 } else {
-                    const text = await response.text();
-                    alert('◈ FILE ALREADY CONSUMED\n\nEphemeral data cannot be fetched twice.');
+                    alert('FILE EXPIRED\n\nFile has been downloaded or time expired.');
                 }
             } catch (err) {
                 alert('Download failed: ' + err.message);
             } finally {
-                // Always refresh after attempt
                 setTimeout(refreshFilesList, 500);
             }
         }
 
         function copyLink(id) {
-            // Check if file is consumed
             const cached = localStorage.getItem('aether_files');
             if (cached) {
-                const files = JSON.parse(cached);
+                const data = JSON.parse(cached);
+                const files = data.active || [];
                 const file = files.find(f => f.id === id);
-                if (file && file.downloadsRemaining <= 0) {
-                    alert('◈ FILE ALREADY CONSUMED\n\nEphemeral data cannot be shared after consumption.');
+                if (file && file.expiresAt && file.expiresAt < Date.now()) {
+                    alert('FILE EXPIRED\n\nData is no longer available.');
                     return;
                 }
             }
-            const url = `${window.location.origin}/download/${id}`;
+            const url = window.location.origin + '/download/' + id;
             navigator.clipboard.writeText(url);
-            alert("✦ Node Link Copied\nShare before consumption.");
+            alert("Link Copied\nShare before expiry.");
         }
 
         async function deleteFile(id) {
             if (!confirm('Delete this file permanently?')) return;
             try {
-                await fetch(`/file/${id}`, { method: 'DELETE' });
+                await fetch('/file/' + id, { method: 'DELETE' });
                 const cached = localStorage.getItem('aether_files');
                 if (cached) {
-                    const files = JSON.parse(cached).filter(f => f.id !== id);
-                    localStorage.setItem('aether_files', JSON.stringify(files));
+                    const data = JSON.parse(cached);
+                    data.active = (data.active || []).filter(f => f.id !== id);
+                    localStorage.setItem('aether_files', JSON.stringify(data));
                 }
                 refreshFilesList();
             } catch (err) {
@@ -571,19 +607,15 @@
             }
         }
 
-        // Initial load with cached data
         (function loadCached() {
             const cached = localStorage.getItem('aether_files');
             if (cached) {
-                const files = JSON.parse(cached);
-                renderFiles(files);
+                const data = JSON.parse(cached);
+                renderFiles(data);
             }
         })();
 
-        // Initial server fetch
         refreshFilesList();
-        
-        // Auto-refresh every 5 seconds to sync consumed status
         setInterval(refreshFilesList, 5000);
     </script>
 </body>
